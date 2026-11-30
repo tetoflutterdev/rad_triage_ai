@@ -59,3 +59,15 @@ jobs:
         uses: ./.github/actions/build-linux
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
+
+  build-ios:
+    name: Build iOS IPA
+    runs-on: macos-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Build iOS IPA
+        uses: ./.github/actions/build-ios
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
