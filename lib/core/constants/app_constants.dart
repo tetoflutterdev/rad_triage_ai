@@ -1,10 +1,7 @@
 class AppConstants {
   static const appName = 'RAD TRIAGE AI';
-  static const tagline = 'Radiology Intelligence, On Device';
-  static const modalities = <String>[
-    'Chest X-Ray',
-    'Brain MRI',
-    'CT Scan',
-    'Musculoskeletal X-Ray',
-  ];
+  static const tagline = 'Chest X-Ray Intelligence, On Device';
+  static const modality = 'Chest X-Ray';
+  static const modelAsset = 'assets/models/chest_chexpert.tflite';
+  static const classifierAsset = 'assets/models/xray_classifier.tflite';
 }

@@ -6,6 +6,7 @@ class AppTheme {
   static const panel2 = Color(0xFF19283B);
   static const teal = Color(0xFF36D6C3);
   static const muted = Color(0xFF91A1B7);
+  static const blue = Color(0xFF70A9FF);
 
   static ThemeData get dark {
     final scheme = ColorScheme.fromSeed(
@@ -13,12 +14,13 @@ class AppTheme {
       brightness: Brightness.dark,
       surface: panel,
     );
+
     return ThemeData(
       useMaterial3: true,
       brightness: Brightness.dark,
       colorScheme: scheme.copyWith(
         primary: teal,
-        secondary: const Color(0xFF70A9FF),
+        secondary: blue,
         surface: panel,
       ),
       scaffoldBackgroundColor: navy,
@@ -36,6 +38,19 @@ class AppTheme {
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(16),
           borderSide: BorderSide.none,
+        ),
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: panel,
+        indicatorColor: teal.withOpacity(.15),
+        labelTextStyle: WidgetStateProperty.resolveWith(
+          (states) => TextStyle(
+            fontSize: 11,
+            color: states.contains(WidgetState.selected) ? teal : muted,
+            fontWeight: states.contains(WidgetState.selected)
+                ? FontWeight.w700
+                : FontWeight.w500,
+          ),
         ),
       ),
     );

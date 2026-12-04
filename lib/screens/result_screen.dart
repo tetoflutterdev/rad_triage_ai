@@ -1,189 +1,447 @@
-// ignore_for_file: deprecated_member_use
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../core/database/local_db_service.dart';
 import '../core/theme/app_theme.dart';
 import '../data/models/scan_record.dart';
+import '../widgets/disease_card.dart';
 
-class ResultScreen extends StatelessWidget {
+class ResultScreen extends StatefulWidget {
   final ScanRecord record;
 
-  const ResultScreen({
-    super.key,
-    required this.record,
-  });
+  const ResultScreen({super.key, required this.record});
 
   @override
-  Widget build(BuildContext context) {
-    final results = record.results;
+  State<ResultScreen> createState() => _ResultScreenState();
+}
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('AI Analysis Results')),
-      body: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(18),
-            child: Image.file(
-              record.image,
-              height: 250,
-              fit: BoxFit.contain,
-              errorBuilder: (_, __, ___) => const SizedBox(
-                height: 200,
-                child: Center(
-                  child: Icon(Icons.broken_image, size: 50),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 18),
-          _InfoRow(label: 'Modality', value: record.modality),
-          _InfoRow(
-            label: 'Selected at',
-            value: record.createdAt.toLocal().toString().substring(0, 16),
-          ),
-          const SizedBox(height: 22),
-          if (results.isEmpty)
-            const _WarningCard(
-              title: 'No analysis results',
-              message: 'No model results are available for this scan.',
-            )
-          else ...[
-            const Text(
-              'Selected model scores',
-              style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              'Five selected model scores. These are not confirmed findings.',
-              style: TextStyle(color: AppTheme.muted, fontSize: 12),
-            ),
-            const SizedBox(height: 16),
-            ...results.asMap().entries.map((entry) {
-              final index = entry.key;
-              final finding = entry.value;
-              final percent = finding.score * 100;
+class _ResultScreenState extends State<ResultScreen> {
+  late ScanRecord _record;
+  bool _hasChanges = false;
+  bool _isDeleting = false;
 
-              return Container(
-                margin: const EdgeInsets.only(bottom: 11),
-                padding: const EdgeInsets.all(15),
-                decoration: BoxDecoration(
-                  color: AppTheme.panel,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: index == 0
-                        ? AppTheme.teal.withOpacity(.45)
-                        : Colors.white.withOpacity(.06),
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            finding.label,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ),
-                        Text(
-                          '${percent.toStringAsFixed(1)}%',
-                          style: const TextStyle(
-                            color: AppTheme.teal,
-                            fontWeight: FontWeight.w800,
-                            fontSize: 14,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 11),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(20),
-                      child: LinearProgressIndicator(
-                        value: finding.score.clamp(0.0, 1.0),
-                        minHeight: 8,
-                        backgroundColor: Colors.white10,
-                        valueColor: const AlwaysStoppedAnimation<Color>(
-                          AppTheme.teal,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            }),
-            const SizedBox(height: 10),
-            const _WarningCard(
-              title: 'Research use only',
-              message: 'These are model scores, not confirmed diagnoses or '
-                  'calibrated clinical probabilities. They must not be used '
-                  'to make medical decisions. A qualified radiologist must '
-                  'interpret the study.',
+  @override
+  void initState() {
+    super.initState();
+    _record = widget.record;
+  }
+
+  Future<void> _openEditDialog() async {
+    if (_isDeleting) return;
+
+    final updatedRecord = await showDialog<ScanRecord>(
+      context: context,
+      builder: (dialogContext) => _EditPatientDialog(record: _record),
+    );
+
+    if (updatedRecord == null || !mounted) return;
+
+    final saved = await LocalDbService.instance.updateScanRecord(updatedRecord);
+    if (!mounted) return;
+
+    setState(() {
+      _record = saved;
+      _hasChanges = true;
+    });
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text('Patient info updated'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+  }
+
+  Future<void> _deleteEntireRecord() async {
+    if (_isDeleting) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: AppTheme.panel,
+        title: const Text(
+          'Delete scan?',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+        content: const Text(
+          'This will permanently delete this patient scan, its X-ray image, and its analysis results.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: FilledButton.styleFrom(
+              backgroundColor: Colors.redAccent,
+              foregroundColor: Colors.white,
             ),
-          ],
-          const SizedBox(height: 18),
-          OutlinedButton.icon(
-            onPressed: () => Navigator.pop(context),
-            icon: const Icon(Icons.arrow_back),
-            label: const Text('Back to scan'),
+            child: const Text('Delete'),
           ),
         ],
       ),
     );
+
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _isDeleting = true);
+
+    try {
+      if (_record.id != null) {
+        await LocalDbService.instance.deleteScanRecord(_record.id!);
+      }
+
+      try {
+        if (await _record.image.exists()) {
+          await _record.image.delete();
+        }
+      } catch (_) {
+        // تجاهل خطأ حذف الملف إذا كان مستخدماً أو محذوفاً مسبقاً
+      }
+
+      if (!mounted) return;
+      Navigator.of(context).pop(_ScanNavigationResult.deleted(_record));
+    } finally {
+      if (mounted) {
+        setState(() => _isDeleting = false);
+      }
+    }
   }
-}
 
-class _WarningCard extends StatelessWidget {
-  final String title;
-  final String message;
-
-  const _WarningCard({
-    required this.title,
-    required this.message,
-  });
+  void _popWithResult() {
+    if (_hasChanges) {
+      Navigator.of(context).pop(_ScanNavigationResult.updated(_record));
+    } else {
+      Navigator.of(context).pop();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(17),
-      decoration: BoxDecoration(
-        color: const Color(0xFF332A1B),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0xFF80612A)),
+    final results = _record.results;
+    final conditionDisplay = _record.clinicalCondition.trim().isEmpty
+        ? '—'
+        : _record.clinicalCondition.trim();
+
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        _popWithResult();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Analysis results'),
+          actions: [
+            IconButton(
+              tooltip: 'Edit patient info',
+              icon: const Icon(Icons.edit_outlined, color: AppTheme.teal),
+              onPressed: _isDeleting ? null : _openEditDialog,
+            ),
+            IconButton(
+              tooltip: 'Delete scan',
+              icon: const Icon(Icons.delete_outline, color: Colors.redAccent),
+              onPressed: _isDeleting ? null : _deleteEntireRecord,
+            ),
+          ],
+        ),
+        body: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(19),
+              child: Container(
+                color: AppTheme.panel,
+                child: Image.file(
+                  _record.image,
+                  height: 230,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => const SizedBox(
+                    height: 180,
+                    child: Center(
+                      child: Icon(Icons.broken_image_outlined, size: 48),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 17),
+            Container(
+              padding: const EdgeInsets.all(15),
+              decoration: BoxDecoration(
+                color: AppTheme.panel,
+                borderRadius: BorderRadius.circular(17),
+              ),
+              child: Column(
+                children: [
+                  _InfoRow(label: 'Patient', value: _record.patientName),
+                  const Divider(height: 18, color: Colors.white10),
+                  _InfoRow(label: 'Age', value: '${_record.patientAge} yrs'),
+                  const Divider(height: 18, color: Colors.white10),
+                  _InfoRow(label: 'Condition', value: conditionDisplay),
+                  const Divider(height: 18, color: Colors.white10),
+                  _InfoRow(label: 'Study type', value: _record.modality),
+                  const Divider(height: 18, color: Colors.white10),
+                  _InfoRow(
+                    label: 'Analyzed',
+                    value: _formatDate(_record.createdAt),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+            const Text(
+              'Model output',
+              style: TextStyle(fontSize: 21, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'Scores for the five selected findings from the model.',
+              style: TextStyle(color: AppTheme.muted, fontSize: 12),
+            ),
+            const SizedBox(height: 15),
+            if (results.isEmpty)
+              const Text(
+                'No model results are available for this scan.',
+                style: TextStyle(color: AppTheme.muted),
+              )
+            else
+              ...results.map(
+                (finding) => Padding(
+                  padding: const EdgeInsets.only(bottom: 11),
+                  child: DiseaseCard(
+                    name: finding.label,
+                    description: 'Model output score',
+                    score: finding.score,
+                  ),
+                ),
+              ),
+            const SizedBox(height: 18),
+            OutlinedButton.icon(
+              onPressed: _popWithResult,
+              icon: const Icon(Icons.arrow_back_rounded),
+              label: const Text('Back'),
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+              ),
+            ),
+          ],
+        ),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    );
+  }
+
+  String _formatDate(DateTime date) {
+    final local = date.toLocal();
+    final day = local.day.toString().padLeft(2, '0');
+    final month = local.month.toString().padLeft(2, '0');
+    final hour = local.hour.toString().padLeft(2, '0');
+    final minute = local.minute.toString().padLeft(2, '0');
+    return '$day/$month/${local.year}  $hour:$minute';
+  }
+}
+
+class _ScanNavigationResult {
+  final bool isDeleted;
+  final ScanRecord record;
+
+  const _ScanNavigationResult._({
+    required this.isDeleted,
+    required this.record,
+  });
+
+  factory _ScanNavigationResult.updated(ScanRecord record) =>
+      _ScanNavigationResult._(isDeleted: false, record: record);
+
+  factory _ScanNavigationResult.deleted(ScanRecord record) =>
+      _ScanNavigationResult._(isDeleted: true, record: record);
+}
+
+class _EditPatientDialog extends StatefulWidget {
+  final ScanRecord record;
+
+  const _EditPatientDialog({required this.record});
+
+  @override
+  State<_EditPatientDialog> createState() => _EditPatientDialogState();
+}
+
+class _EditPatientDialogState extends State<_EditPatientDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _ageCtrl;
+  late final TextEditingController _conditionCtrl;
+
+  static const List<String> _quickConditions = [
+    'Shortness of breath',
+    'Chest pain',
+    'Persistent cough',
+    'Fever / Follow-up',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _nameCtrl = TextEditingController(text: widget.record.patientName);
+    _ageCtrl = TextEditingController(
+      text: widget.record.patientAge > 0
+          ? widget.record.patientAge.toString()
+          : '',
+    );
+    _conditionCtrl =
+        TextEditingController(text: widget.record.clinicalCondition);
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _ageCtrl.dispose();
+    _conditionCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: AppTheme.panel,
+      title: const Row(
         children: [
-          Row(
+          Icon(Icons.edit_outlined, color: AppTheme.teal, size: 20),
+          SizedBox(width: 8),
+          Text(
+            'Edit patient info',
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+          ),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Icon(Icons.info_outline, color: Color(0xFFFFC66D)),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  title,
-                  style: const TextStyle(
-                    color: Color(0xFFFFD99A),
-                    fontWeight: FontWeight.bold,
+              TextFormField(
+                controller: _nameCtrl,
+                textInputAction: TextInputAction.next,
+                decoration: const InputDecoration(
+                  labelText: 'Patient name',
+                  prefixIcon: Icon(Icons.person_outline),
+                ),
+                validator: (v) {
+                  if (v == null || v.trim().isEmpty) {
+                    return 'Required';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _ageCtrl,
+                keyboardType: TextInputType.number,
+                textInputAction: TextInputAction.next,
+                decoration: const InputDecoration(
+                  labelText: 'Age (yrs)',
+                  prefixIcon: Icon(Icons.cake_outlined),
+                ),
+                validator: (v) {
+                  final age = int.tryParse((v ?? '').trim());
+                  if (age == null || age <= 0 || age > 130) {
+                    return 'Invalid age';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _conditionCtrl,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'Condition',
+                  hintText: 'Cleared / None',
+                  prefixIcon: Icon(Icons.medical_information_outlined),
+                ),
+                onChanged: (_) => setState(() {}),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: _quickConditions.map((cond) {
+                  return ActionChip(
+                    label: Text(cond, style: const TextStyle(fontSize: 11)),
+                    backgroundColor: AppTheme.panel2,
+                    side: BorderSide(color: AppTheme.teal.withOpacity(.25)),
+                    onPressed: () {
+                      setState(() {
+                        _conditionCtrl.text = cond;
+                      });
+                    },
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    setState(() {
+                      _conditionCtrl.clear();
+                    });
+                  },
+                  icon: const Icon(
+                    Icons.delete_sweep_outlined,
+                    size: 18,
+                    color: Colors.redAccent,
+                  ),
+                  label: const Text(
+                    'مسح الحالة (Clear condition)',
+                    style: TextStyle(
+                      color: Colors.redAccent,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    side: BorderSide(color: Colors.redAccent.withOpacity(.4)),
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          Text(
-            message,
-            style: const TextStyle(
-              color: Color(0xFFFFD99A),
-              height: 1.5,
-              fontSize: 12,
-            ),
-          ),
-        ],
+        ),
       ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            if (!(_formKey.currentState?.validate() ?? false)) return;
+            final nextRecord = ScanRecord(
+              id: widget.record.id,
+              modality: widget.record.modality,
+              patientName: _nameCtrl.text.trim(),
+              patientAge: int.parse(_ageCtrl.text.trim()),
+              clinicalCondition: _conditionCtrl.text.trim(),
+              createdAt: widget.record.createdAt,
+              image: widget.record.image,
+              results: widget.record.results,
+            );
+            Navigator.pop(context, nextRecord);
+          },
+          style: FilledButton.styleFrom(
+            backgroundColor: AppTheme.teal,
+            foregroundColor: AppTheme.navy,
+          ),
+          child: const Text('Save'),
+        ),
+      ],
     );
   }
 }
@@ -192,35 +450,27 @@ class _InfoRow extends StatelessWidget {
   final String label;
   final String value;
 
-  const _InfoRow({
-    required this.label,
-    required this.value,
-  });
+  const _InfoRow({required this.label, required this.value});
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 7),
-      child: Row(
-        children: [
-          SizedBox(
-            width: 105,
-            child: Text(
-              label,
-              style: const TextStyle(
-                color: AppTheme.muted,
-                fontSize: 12,
-              ),
-            ),
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 95,
+          child: Text(
+            label,
+            style: const TextStyle(color: AppTheme.muted, fontSize: 12),
           ),
-          Expanded(
-            child: Text(
-              value,
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
+        ),
+        Expanded(
+          child: Text(
+            value,
+            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

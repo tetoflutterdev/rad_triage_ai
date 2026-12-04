@@ -1,5 +1,3 @@
-// ignore_for_file: deprecated_member_use
-
 import 'package:flutter/material.dart';
 
 class ConfidenceIndicator extends StatelessWidget {
@@ -17,7 +15,7 @@ class ConfidenceIndicator extends StatelessWidget {
     return ClipRRect(
       borderRadius: BorderRadius.circular(20),
       child: LinearProgressIndicator(
-        value: value.clamp(0, 1),
+        value: value.clamp(0.0, 1.0),
         minHeight: 7,
         backgroundColor: Colors.white.withOpacity(.08),
         valueColor: AlwaysStoppedAnimation<Color>(color),
